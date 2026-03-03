@@ -136,6 +136,23 @@ class ACAgent:
         obs, action, reward, discount, next_obs = utils.to_torch(batch, self.device)
 
         # *** START CODE HERE ***
+        with torch.no_grad():
+            next_action_dist = self.actor(next_obs)
+            next_action = next_action_dist.sample(clip=self.stddev_clip)
+            target_critic_q = torch.stack(self.critic_target(next_obs, next_action)).min(dim=0).values
+            bellman_target = reward + discount * target_critic_q
+        
+        critic_q = self.critic(obs, action)
+        critic_loss = 0
+        for q in critic_q:
+            critic_loss += torch.pow(q - bellman_target.detach(), 2).mean()
+        self.critic_opt.zero_grad()
+        critic_loss.backward()
+        self.critic_opt.step()
+        metrics["critic_loss"] = critic_loss.item()
+        metrics["bellman_target"] = bellman_target.mean().item()
+
+        utils.soft_update_params(self.critic, self.critic_target, self.critic_target_tau)
         # *** END CODE HERE ***
 
         #####################
@@ -168,6 +185,14 @@ class ACAgent:
         obs, _, _, _, _ = utils.to_torch(batch, self.device)
 
         # *** START CODE HERE ***
+        action = self.actor(obs).sample(clip=self.stddev_clip)
+        critic_q = self.critic(obs, action)
+        actor_loss = -torch.stack(critic_q).mean()
+        self.actor_opt.zero_grad()
+        actor_loss.backward()
+        self.actor_opt.step()
+
+        metrics["actor_loss"] = actor_loss.item()
         # *** END CODE HERE ***
 
         return metrics
@@ -200,6 +225,12 @@ class ACAgent:
         obs, action, _, _, _ = utils.to_torch(batch, self.device)
 
         # *** START CODE HERE ***
+        next_action_dist = self.actor(obs)
+        bc_loss = -next_action_dist.log_prob(action).sum(dim=1).mean(dim=0)
+        self.actor_opt.zero_grad()
+        bc_loss.backward()
+        self.actor_opt.step()
+        metrics["bc_loss"] = bc_loss.item()
         # *** END CODE HERE ***
 
         return metrics
